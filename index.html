@@ -82,6 +82,8 @@ table.tt{width:100%;border-collapse:collapse;margin-top:8px}.tt td{border-bottom
 @media (max-width:980px){.topbar{display:flex}#nav{position:fixed;left:0;top:0;bottom:0;z-index:60;transform:translateX(-105%);transition:transform .22s;width:270px;box-shadow:6px 0 30px rgba(0,0,0,.3)}body.navopen #nav{transform:none}body.navopen .scrim{display:block;position:fixed;inset:0;background:rgba(15,23,42,.5);z-index:55}main{padding:14px 14px 60px}.grid2{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}}
 @media (max-width:760px){h1{font-size:1.3rem}.egrid{grid-template-columns:1fr}.thumbs{flex-direction:row;max-height:none;overflow-x:auto;position:static;padding-bottom:6px}.th{flex:none;width:74px}.day{min-height:56px;padding:3px}.ev,.more{display:none}.dots{display:flex}.fest{flex-wrap:wrap}.fest .fa{flex-direction:row;width:100%}.pgrid{grid-template-columns:1fr}.seg button{padding:8px 10px}.step span{display:none}.step{padding:6px}}
 @media print{.topbar,#nav,.tools,.side{display:none}}
+
+.promogrid{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:16px;align-items:start}.pvcol{position:sticky;top:8px}.pvbox{padding:10px;text-align:center}.pvbox canvas{max-width:100%;max-height:78vh;width:auto;height:auto;border-radius:12px;box-shadow:0 4px 18px rgba(0,0,0,.18)}.pfgrid{display:grid;grid-template-columns:1fr;gap:2px;margin-top:6px}.ctlcol .card{margin-bottom:12px}@media (max-width:980px){.promogrid{grid-template-columns:1fr}.pvcol{position:static}}
 </style>
 </head>
 <body>
@@ -1317,7 +1319,7 @@ async function renderPage(S, pg, canvas, ppm) {
   const ctx = canvas.getContext('2d');
   for (let pass = 0; pass < 4; pass++) {
     S.pending = []; S.links = []; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height); ctx.setTransform(ppm, 0, 0, ppm, 0, 0); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-    drawPageSync(ctx, S, pg, W, H);
+    drawPageSync(ctx, S, pg, W, H); if (S.wm) drawWatermark(ctx, W, H, S.wm);
     if (!S.pending.length) break; await Promise.all(S.pending);
   }
   S.pending = null; return canvas;
@@ -1367,7 +1369,8 @@ function buildBundle(b, customImgs) {
   return { S, items: out };
 }
 /** Final ordered list of page descriptors for rendering/export. */
-function sequence(b, built, part) {
+function sequence(b, built, part, nSamples) {
+  if (part === 'samples') return pickSamples(b, built, nSamples || 4);
   const inc = b.include; const items = built.items; const list = []; const lead = (inc.cover ? 1 : 0) + (inc.howto ? 1 : 0);
   const ws = items.map((it, i) => ({ kind: 'act', type: it.type, data: it.data, ov: it.spec.ov, id: it.spec.id, no: lead + i + 1 }));
   const ansItems = ws.filter(w => !NO_ANSWER.has(w.type)).map(w => ({ type: w.type, data: w.data, no: w.no }));
@@ -1448,7 +1451,7 @@ function canvasPNG(cv) { return new Promise((res, rej) => cv.toBlob(b => b ? res
 const safeName = s => String(s || 'file').replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'file';
 
 async function renderPDF(b, built, part, opt = {}) {
-  const dpi = opt.dpi || 300; const ppm = dpi / 25.4; const S = built.S; const list = sequence(b, built, part); const cv = document.createElement('canvas'); const pages = [];
+  const dpi = opt.dpi || 300; const ppm = dpi / 25.4; const S = opt.wm ? Object.assign({}, built.S, { wm: opt.wm }) : built.S; const list = sequence(b, built, part, opt.n); const cv = document.createElement('canvas'); const pages = [];
   for (let i = 0; i < list.length; i++) {
     S.links = []; await renderPage(S, list[i], cv, ppm); const jpeg = await canvasJPEG(cv, opt.quality || .9);
     pages.push({ jpeg, w: cv.width, h: cv.height, links: (S.links || []).slice() }); if (opt.onProgress) opt.onProgress((i + 1) / list.length, i + 1, list.length); await sleep(0);
@@ -1536,6 +1539,214 @@ async function makeMockup(type, b, built, o = {}) {
 }
 async function makeMotifImagesReady(ids) { const S = { ppm: 40, pending: [] }; ids.forEach(i => motifImage(S, i, 'color', 200)); await Promise.all(S.pending); }
 
+/* ===== Watermarked sample pages + promo graphics (for sales pages / Facebook / Etsy / Pinterest) ===== */
+const WM_NATIVE = { en: 'EXAMPLE', th: 'ตัวอย่าง', zh: '样本', ja: 'サンプル', ko: '샘플' };
+const wmDefault = lang => ({ a: 'SAMPLE', b: WM_NATIVE[lang] || 'EXAMPLE' });
+function drawWatermark(ctx, W, H, wm) {
+  const A = wm.a || '', B = wm.b || ''; if (!A && !B) return;
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip(); ctx.translate(W / 2, H / 2); ctx.rotate(-Math.PI / 6);
+  const reach = Math.hypot(W, H) / 2 + 30; let row = 0; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (let y = -reach; y <= reach; y += 44, row++) for (let x = -reach + (row % 2) * 55; x <= reach; x += 110) {
+    if (A) { setFont(ctx, 9, '700', scriptLang(A)); ctx.fillStyle = 'rgba(185,28,28,.13)'; ctx.fillText(A, x, y); }
+    if (B) { setFont(ctx, 6, '700', scriptLang(B)); ctx.fillStyle = 'rgba(185,28,28,.11)'; ctx.fillText(B, x, y + 7); }
+  }
+  ctx.lineJoin = 'round';
+  if (A) { setFont(ctx, 40, '700', scriptLang(A)); ctx.lineWidth = 2.2; ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.strokeText(A, 0, -9); ctx.fillStyle = 'rgba(200,30,30,.26)'; ctx.fillText(A, 0, -9); }
+  if (B) { setFont(ctx, 22, '700', scriptLang(B)); ctx.lineWidth = 1.6; ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.strokeText(B, 0, 17); ctx.fillStyle = 'rgba(200,30,30,.26)'; ctx.fillText(B, 0, 17); }
+  ctx.restore();
+}
+function pickSamples(b, built, n) {
+  n = clamp(n || 4, 1, 6); const lead = (b.include.cover ? 1 : 0) + (b.include.howto ? 1 : 0);
+  const items = built.items.map((it, i) => ({ kind: 'act', type: it.type, data: it.data, ov: it.spec.ov, id: it.spec.id, no: lead + i + 1, ws: i + 1 }));
+  const picked = [], seen = new Set();
+  items.forEach(p => { if (picked.length < n && !seen.has(p.type)) { seen.add(p.type); picked.push(p); } });
+  items.forEach(p => { if (picked.length < n && !picked.includes(p)) picked.push(p); });
+  return picked.sort((a, b2) => a.no - b2.no);
+}
+const SAMPLE_CACHE = new Map();
+async function samplePageCanvases(b, built, n, wm, ppm) {
+  const key = [b.id, b.seed, b.pages.map(p => p.id + p.regen + p.salt + JSON.stringify(p.ov)).join(','), n, wm ? wm.a + '|' + wm.b : '-', ppm, b.mode, b.paper, b.fest, b.age, JSON.stringify(b.lang), JSON.stringify(b.brand)].join('~');
+  if (SAMPLE_CACHE.has(key)) return SAMPLE_CACHE.get(key);
+  const S = Object.assign({}, built.S, { wm: wm || null }); const list = pickSamples(b, built, n); const out = [];
+  for (const pg of list) { const cv = document.createElement('canvas'); await renderPage(S, pg, cv, ppm); out.push({ cv, no: pg.ws, type: pg.type }); }
+  if (SAMPLE_CACHE.size > 5) SAMPLE_CACHE.delete(SAMPLE_CACHE.keys().next().value); SAMPLE_CACHE.set(key, out); return out;
+}
+
+/* ---------- promo copy (editable defaults) ---------- */
+const PFN = {'thai-childrens':['泰国儿童节','タイの子どもの日','태국 어린이날'],'thai-teachers':['泰国教师节','タイの先生の日','태국 스승의 날'],'thai-elephant':['泰国大象节','タイ象の日','태국 코끼리의 날'],'songkran':['泼水节','ソンクラーン（水かけ祭り）','송끄란 물 축제'],'thai-language':['泰语日','タイ語の日','태국어의 날'],'thai-mothers':['泰国母亲节','タイの母の日','태국 어머니날'],'loy-krathong':['水灯节','ローイクラトン','러이끄라통'],'thai-fathers':['泰国父亲节','タイの父の日','태국 아버지날'],'newyear':['新年','お正月・新年','새해'],'valentine':['情人节','バレンタインデー','밸런타인데이'],'stpatricks':['圣帕特里克节','聖パトリックの日','성 패트릭의 날'],'mothers-day':['母亲节','母の日','어머니날'],'fathers-day':['父亲节','父の日','아버지날'],'halloween':['万圣节','ハロウィン','핼러윈'],'thanksgiving':['感恩节','感謝祭','추수감사절'],'ramadan':['斋月','ラマダン','라마단'],'eid-fitr':['开斋节','イード・アル＝フィトル','이드 알피트르'],'eid-adha':['宰牲节','イード・アル＝アドハー','이드 알아드하'],'islamic-ny':['伊斯兰新年','イスラム暦の新年','이슬람 새해'],'cny':['春节','春節（旧正月）','중국 설날'],'lantern-fest':['元宵节','元宵節','정월 대보름'],'dragonboat':['端午节','端午の節句','단오절'],'midautumn':['中秋节','中秋節','중추절'],'dongzhi':['冬至','冬至','동지'],'makha':['万佛节','マーカブーチャー','마카 부차'],'visakha':['卫塞节','ヴィサーカブーチャー','위사카 부차'],'asanha':['三宝佛节','アーサーラハブーチャー','아산하 부차'],'khao-phansa':['入夏安居节','カオパンサー（雨安居）','카오 판사'],'wan-ok':['出夏安居节','オークパンサー','억 판사'],'christmas':['圣诞节','クリスマス','크리스마스'],'easter':['复活节','イースター','부활절'],'epiphany':['主显节','公現祭','주현절'],'holi':['洒红节','ホーリー祭','홀리 축제'],'ganesh':['象头神节','ガネーシャ祭','가네샤 축제'],'diwali':['排灯节','ディワリ','디왈리'],'setsubun':['节分','節分','세쓰분'],'hinamatsuri':['雏祭','ひなまつり','히나마쓰리'],'kodomo':['日本儿童节','こどもの日','일본 어린이날'],'tanabata':['七夕','七夕','다나바타'],'seollal':['韩国春节','ソルラル','설날'],'chuseok':['秋夕','秋夕（チュソク）','추석'],'hangul':['韩文日','ハングルの日','한글날'],'intl-children':['国际儿童节','国際子どもの日','국제 어린이날'],'universal-children':['世界儿童日','世界子どもの日','세계 어린이날'],'world-teachers':['世界教师日','世界教師の日','세계 교사의 날'],'world-book':['世界读书日','世界本の日','세계 책의 날'],'literacy':['国际扫盲日','国際識字デー','국제 문해의 날'],'earthday':['世界地球日','アースデー','지구의 날'],'water-day':['世界水日','世界水の日','세계 물의 날'],'animal-day':['世界动物日','世界動物の日','세계 동물의 날'],'environment-day':['世界环境日','世界環境デー','세계 환경의 날'],'oceans-day':['世界海洋日','世界海洋デー','세계 해양의 날'],'bee-day':['世界蜜蜂日','世界ミツバチの日','세계 벌의 날'],'mother-language':['国际母语日','国際母語デー','국제 모국어의 날'],'kindness':['世界善意日','世界親切デー','세계 친절의 날'],'friendship':['国际友谊日','国際友情デー','국제 우정의 날'],'peace':['国际和平日','国際平和デー','국제 평화의 날'],'food-day':['世界粮食日','世界食料デー','세계 식량의 날'],'spring':['春天活动','春のアクティビティ','봄 활동'],'summer':['夏日乐趣','夏の楽しみ','여름 놀이'],'autumn':['秋收时节','秋の収穫','가을 수확'],'winter':['冬日仙境','冬のワンダーランド','겨울 왕국 놀이'],'thai-rainy':['泰国雨季','タイの雨季','태국 우기']};
+const promoFest = (f, lang) => { const i = ({ zh: 0, ja: 1, ko: 2 })[lang]; return i == null ? festName(f, lang) : ((PFN[f.id] && PFN[f.id][i]) || festName(f, lang)); };
+
+const PC = {
+  th: { top: { free: 'แจกฟรี!', new: 'ใบงานใหม่!', sale: 'ลดพิเศษ!' }, titleA: 'ใบงานกิจกรรม', sub: '{n} หน้า (ไฟล์ PDF)', cardTop: 'ชุดใบงาน', f: ['มีทั้งหมด {n} หน้า', 'เหมาะสำหรับเด็กอายุ {age} ปี', 'ฝึกสมาธิและกล้ามเนื้อมือ', 'เรียนรู้คำศัพท์และวัฒนธรรม {fest}'], ans: 'มีเฉลยครบทุกหน้า', s1f: 'กดไลก์เพจ', s2f: 'กดแชร์โพสต์นี้', s1b: 'กดสั่งซื้อที่ลิงก์', s2b: 'รับไฟล์ทันที', bubF: 'รับไฟล์ฟรี ง่าย ๆ', bubB: 'พิมพ์ได้เลย!', botF: 'รับไฟล์ PDF ได้เลย!', botB: 'ดาวน์โหลดทันทีหลังชำระเงิน', only: 'เพียง', page: 'หน้า {i} / {n}', age: 'อายุ {a} ปี', ansB: 'มีเฉลย', price: '฿59', old: '฿99', shop: 'ชื่อร้านคุณ' },
+  en: { top: { free: 'FREE!', new: 'NEW!', sale: 'SALE!' }, titleA: 'Printable Activity', sub: '{n} pages (PDF)', cardTop: 'Activity Pack', f: ['{n} printable pages', 'Perfect for ages {age}', 'Builds focus & fine-motor skills', 'Learn {fest} words & culture'], ans: 'Answer key included', s1f: 'Like our page', s2f: 'Share this post', s1b: 'Tap the link to buy', s2b: 'Instant download', bubF: 'Get it FREE!', bubB: 'Print & go!', botF: 'Get your PDF now!', botB: 'Instant download after purchase', only: 'Only', page: 'Page {i} / {n}', age: 'Ages {a}', ansB: 'Answer key', price: '$3.99', old: '$7.99', shop: 'Your Shop' },
+  zh: { top: { free: '免费领取!', new: '新品上架!', sale: '限时特惠!' }, titleA: '趣味活动工作纸', sub: '共 {n} 页 PDF 文件', cardTop: '活动套装', f: ['共 {n} 页内容', '适合 {age} 岁儿童', '锻炼专注力与手部精细动作', '认识 {fest} 词汇与文化'], ans: '附带全部答案', s1f: '点赞主页', s2f: '分享本帖', s1b: '点击链接购买', s2b: '立即下载', bubF: '免费领取，超简单', bubB: '下载即可打印!', botF: '立即领取 PDF!', botB: '付款后立即下载', only: '仅需', page: '第 {i}/{n} 页', age: '{a} 岁', ansB: '含答案', price: '¥19.9', old: '¥39.9', shop: '你的店铺' },
+  ja: { top: { free: '無料プレゼント!', new: '新登場!', sale: '特別価格!' }, titleA: 'たのしいワークシート', sub: '全{n}ページ（PDF）', cardTop: 'ワークシートセット', f: ['全{n}ページ', '{age}歳のお子さまにぴったり', '集中力と手先の器用さを育てる', '{fest}の言葉と文化を学ぶ'], ans: '全ページの答え付き', s1f: 'ページをいいね', s2f: '投稿をシェア', s1b: 'リンクから購入', s2b: 'すぐダウンロード', bubF: '無料でもらえる!', bubB: 'すぐ印刷できる!', botF: 'PDFを今すぐゲット!', botB: '購入後すぐにダウンロード', only: 'わずか', page: '{i} / {n} ページ', age: '{a}歳', ansB: '答え付き', price: '¥480', old: '¥980', shop: 'あなたのショップ' },
+  ko: { top: { free: '무료 배포!', new: '신규 출시!', sale: '특가 세일!' }, titleA: '재미있는 활동지', sub: '총 {n}페이지 (PDF)', cardTop: '활동지 세트', f: ['총 {n}페이지 수록', '{age}세 어린이에게 추천', '집중력과 소근육 발달', '{fest} 어휘와 문화 배우기'], ans: '정답 전체 포함', s1f: '페이지 좋아요', s2f: '게시물 공유', s1b: '링크에서 구매', s2b: '즉시 다운로드', bubF: '무료로 받아가세요!', bubB: '바로 인쇄!', botF: 'PDF 바로 받기!', botB: '결제 후 즉시 다운로드', only: '단돈', page: '{i} / {n} 쪽', age: '{a}세', ansB: '정답 포함', price: '₩4,900', old: '₩9,900', shop: '내 가게' },
+};
+const PROMO_LANGS = [['th', 'ไทย', 'Thai'], ['en', 'English', 'English'], ['zh', '中文', 'Chinese'], ['ja', '日本語', 'Japanese'], ['ko', '한국어', 'Korean']];
+const PROMO_TYPES = [['free', 'แจกฟรี', 'Free giveaway'], ['new', 'สินค้าใหม่', 'New release'], ['sale', 'ลดราคา', 'Sale']];
+const PROMO_SIZES = { square: [1080, 1080, 'Facebook / Instagram 1:1'], portrait: [1080, 1350, 'Facebook / Instagram 4:5'], story: [1080, 1920, 'Story / Reels 9:16'], wide: [1200, 630, 'Facebook link / Cover'], pin: [1000, 1500, 'Pinterest 2:3'] };
+const PROMO_LAYOUTS = [['burst', 'เด่นสะดุดตา (Burst)', 'Burst'], ['grid', 'โชว์หน้าใบงาน (Showcase)', 'Showcase'], ['hero', 'ภาพเด่นกลาง (Hero)', 'Hero']];
+const PROMO_STYLES = {
+  sky: { n: ['ฟ้าสดใส', 'Bright sky'], bg1: '#7fcdfd', bg2: '#e8f7ff', acc: '#e8326f', acc2: '#ff7aa8', yel: '#ffd23f', navy: '#1c2a72', title: '#1c2a72', titleOut: '#ffffff', cardText: '#1c2a72', dark: false },
+  gold: { n: ['แดงทอง', 'Red & gold'], bg1: '#ffc65c', bg2: '#fff4d6', acc: '#d7263d', acc2: '#f4511e', yel: '#ffd23f', navy: '#7a1220', title: '#7a1220', titleOut: '#ffffff', cardText: '#7a1220', dark: false },
+  sakura: { n: ['ซากุระ', 'Sakura'], bg1: '#ffb0cf', bg2: '#fff1f7', acc: '#e0558a', acc2: '#ff8fb8', yel: '#ffd36b', navy: '#3d2b6b', title: '#3d2b6b', titleOut: '#ffffff', cardText: '#3d2b6b', dark: false },
+  mint: { n: ['มินต์สดชื่น', 'Fresh mint'], bg1: '#8fe3c4', bg2: '#effcf6', acc: '#ff6f59', acc2: '#ff9a7a', yel: '#ffd166', navy: '#0f4c5c', title: '#0f4c5c', titleOut: '#ffffff', cardText: '#0f4c5c', dark: false },
+  night: { n: ['ราตรีนาวี', 'Night navy'], bg1: '#1d2860', bg2: '#5d72cf', acc: '#ff5fa2', acc2: '#ff8bbd', yel: '#ffd23f', navy: '#ffffff', title: '#ffffff', titleOut: '#1d2860', cardText: '#1d2a72', dark: true },
+  festival: { n: ['สีตามเทศกาล', 'Festival colours'] },
+};
+function promoStyle(key, f, lang) {
+  if (key === 'festival') { const c = f.col; return { bg1: mix(c[0], .45), bg2: mix(c[1] || c[0], .88), acc: c[0], acc2: mix(c[0], .25), yel: '#ffd23f', navy: '#1f2a44', title: '#1f2a44', titleOut: '#ffffff', cardText: '#1f2a44', dark: false }; }
+  if (key === 'auto' || !PROMO_STYLES[key]) key = { th: 'sky', en: 'sky', zh: 'gold', ja: 'sakura', ko: 'mint' }[lang] || 'sky';
+  return PROMO_STYLES[key];
+}
+const fillTpl = (s, o) => String(s).replace(/\{(\w+)\}/g, (m, k) => o[k] != null ? o[k] : m);
+function promoDefaults(b, built, lang, type) {
+  const f = FEST_BY_ID[b.fest]; const C = PC[lang]; const n = b.pages.length; const age = b.age.replace('-', '–'); const fest = promoFest(f, lang);
+  const hasAns = b.include.answers && built.items.some(i => !NO_ANSWER.has(i.type)); const free = type === 'free';
+  const feats = C.f.map(x => fillTpl(x, { n, age, fest })); if (hasAns) feats[2] = C.ans;
+  return { shop: (b.brand && b.brand.shop) || C.shop, top: C.top[type] || C.top.free, titleA: C.titleA, titleB: fest, sub: fillTpl(C.sub, { n }), cardTop: C.cardTop, cardMain: fest, f1: feats[0], f2: feats[1], f3: feats[2], f4: feats[3], step1: free ? C.s1f : C.s1b, step2: free ? C.s2f : C.s2b, bubble: free ? C.bubF : C.bubB, bottom: free ? C.botF : C.botB, only: C.only, price: C.price, oldPrice: C.old, pageTpl: C.page, ageBadge: fillTpl(C.age, { a: age }), ansBadge: C.ansB };
+}
+
+/* ---------- drawing primitives (u-space: 1000 units wide) ---------- */
+function gtext(ctx, s, x, y, size, o = {}) {
+  if (!s) return 0; const lang = o.lang || scriptLang(s); setFont(ctx, size, o.weight || '700', lang); let w = ctx.measureText(s).width;
+  if (o.maxW && w > o.maxW) { size = size * o.maxW / w; setFont(ctx, size, o.weight || '700', lang); }
+  ctx.textAlign = o.align || 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'; ctx.miterLimit = 2;
+  if (o.shadow) { ctx.save(); ctx.translate(0, size * .08); ctx.lineWidth = size * (o.sw || .16) + 1; ctx.strokeStyle = o.shadow; ctx.strokeText(s, x, y); ctx.restore(); }
+  if (o.stroke) { ctx.lineWidth = size * (o.sw || .16); ctx.strokeStyle = o.stroke; ctx.strokeText(s, x, y); }
+  ctx.fillStyle = o.fill || '#111'; ctx.fillText(s, x, y); return size;
+}
+function glines(ctx, s, x, y, size, maxW, o = {}) { const lang = o.lang || scriptLang(s); setFont(ctx, size, o.weight || '700', lang); const ls = wrap(ctx, s, maxW); ls.forEach((ln, i) => gtext(ctx, ln, x, y + i * size * 1.22, size, Object.assign({}, o, { maxW }))); return ls.length; }
+function lg(ctx, x0, y0, x1, y1, c0, c1) { const g = ctx.createLinearGradient(x0, y0, x1, y1); g.addColorStop(0, c0); g.addColorStop(1, c1); return g; }
+function pillU(ctx, x, y, w, h, fill, o = {}) { rr(ctx, x, y, w, h, h / 2); ctx.fillStyle = fill; ctx.fill(); if (o.stroke) { ctx.lineWidth = o.lw || 5; ctx.strokeStyle = o.stroke; ctx.stroke(); } }
+function sparkle(ctx, x, y, r, fill) { ctx.beginPath(); for (let i = 0; i < 8; i++) { const rad = i % 2 ? r * .28 : r, a = -Math.PI / 2 + i * Math.PI / 4; ctx[i ? 'lineTo' : 'moveTo'](x + rad * Math.cos(a), y + rad * Math.sin(a)); } ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); }
+function burst(ctx, cx, cy, r, spikes, fill, stroke) { ctx.beginPath(); for (let i = 0; i < spikes * 2; i++) { const rad = i % 2 ? r * .84 : r, a = -Math.PI / 2 + i * Math.PI / spikes; ctx[i ? 'lineTo' : 'moveTo'](cx + rad * Math.cos(a), cy + rad * Math.sin(a)); } ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); if (stroke) { ctx.lineWidth = 6; ctx.lineJoin = 'round'; ctx.strokeStyle = stroke; ctx.stroke(); } }
+function ribbonU(ctx, x, y, w, h, col, dark) {
+  ctx.save(); ctx.fillStyle = dark; ctx.beginPath(); ctx.moveTo(x - h * .35, y + h * .18); ctx.lineTo(x + h * .5, y + h * .18); ctx.lineTo(x + h * .5, y + h * .98); ctx.lineTo(x - h * .35, y + h * .98); ctx.lineTo(x - h * .05, y + h * .58); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(x + w + h * .35, y + h * .18); ctx.lineTo(x + w - h * .5, y + h * .18); ctx.lineTo(x + w - h * .5, y + h * .98); ctx.lineTo(x + w + h * .35, y + h * .98); ctx.lineTo(x + w + h * .05, y + h * .58); ctx.closePath(); ctx.fill();
+  rr(ctx, x, y, w, h, h * .22); ctx.fillStyle = lg(ctx, 0, y, 0, y + h, col, dark); ctx.fill(); ctx.lineWidth = 7; ctx.strokeStyle = '#fff'; ctx.stroke(); ctx.restore();
+}
+function checkIcon(ctx, cx, cy, r) { ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fillStyle = lg(ctx, 0, cy - r, 0, cy + r, '#4ade80', '#15a34a'); ctx.fill(); ctx.lineWidth = r * .14; ctx.strokeStyle = '#fff'; ctx.stroke(); ctx.beginPath(); ctx.moveTo(cx - r * .45, cy + r * .02); ctx.lineTo(cx - r * .12, cy + r * .35); ctx.lineTo(cx + r * .5, cy - r * .34); ctx.lineWidth = r * .24; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#fff'; ctx.stroke(); }
+function pdfIcon(ctx, x, y, s) { ctx.save(); ctx.translate(x, y); ctx.shadowColor = 'rgba(0,0,0,.25)'; ctx.shadowBlur = s * .1; ctx.shadowOffsetY = s * .05; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(s * .62, 0); ctx.lineTo(s * .86, s * .24); ctx.lineTo(s * .86, s); ctx.lineTo(0, s); ctx.closePath(); ctx.fillStyle = '#fff'; ctx.fill(); ctx.shadowColor = 'transparent'; ctx.lineWidth = s * .035; ctx.strokeStyle = '#d1d5db'; ctx.stroke(); ctx.beginPath(); ctx.moveTo(s * .62, 0); ctx.lineTo(s * .62, s * .24); ctx.lineTo(s * .86, s * .24); ctx.fillStyle = '#e5e7eb'; ctx.fill(); rr(ctx, -s * .08, s * .5, s * .74, s * .3, s * .06); ctx.fillStyle = '#e11d48'; ctx.fill(); gtext(ctx, 'PDF', s * .29, s * .655, s * .24, { fill: '#fff', lang: 'en' }); ctx.restore(); }
+function heartU(ctx, cx, cy, r, fill) { ctx.beginPath(); ctx.moveTo(cx, cy + r * .85); ctx.bezierCurveTo(cx - r * 1.5, cy - r * .1, cx - r * .6, cy - r * 1.1, cx, cy - r * .35); ctx.bezierCurveTo(cx + r * .6, cy - r * 1.1, cx + r * 1.5, cy - r * .1, cx, cy + r * .85); ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); }
+function iconCircle(ctx, cx, cy, r, kind) { ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fillStyle = lg(ctx, 0, cy - r, 0, cy + r, '#3b9dff', '#1d4ed8'); ctx.fill(); ctx.lineWidth = r * .1; ctx.strokeStyle = '#fff'; ctx.stroke();
+  if (kind === 'like') heartU(ctx, cx, cy + r * .02, r * .45, '#fff'); else { ctx.beginPath(); ctx.moveTo(cx + r * .52, cy - r * .1); ctx.lineTo(cx + r * .08, cy - r * .55); ctx.lineTo(cx + r * .08, cy - r * .3); ctx.bezierCurveTo(cx - r * .5, cy - r * .25, cx - r * .55, cy + r * .2, cx - r * .5, cy + r * .5); ctx.bezierCurveTo(cx - r * .3, cy + r * .1, cx - r * .1, cy + r * .1, cx + r * .08, cy + r * .12); ctx.lineTo(cx + r * .08, cy + r * .35); ctx.closePath(); ctx.fillStyle = '#fff'; ctx.fill(); } }
+function pageCardU(ctx, cv, cx, cy, w, rot, label, P) {
+  const h = w * cv.height / cv.width; ctx.save(); ctx.translate(cx, cy); ctx.rotate(rot * Math.PI / 180);
+  ctx.shadowColor = 'rgba(20,30,80,.35)'; ctx.shadowBlur = w * .06; ctx.shadowOffsetY = w * .03; rr(ctx, -w / 2 - 7, -h / 2 - 7, w + 14, h + 14, 14); ctx.fillStyle = '#fff'; ctx.fill(); ctx.shadowColor = 'transparent';
+  rr(ctx, -w / 2 - 7, -h / 2 - 7, w + 14, h + 14, 14); ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(30,40,100,.25)'; ctx.stroke(); ctx.drawImage(cv, -w / 2, -h / 2, w, h);
+  if (label) { const fs = w * .075; setFont(ctx, fs, '700', scriptLang(label)); const tw = ctx.measureText(label).width + fs * 1.6; pillU(ctx, w / 2 - tw - 6, h / 2 - fs * 2.3, tw, fs * 1.7, 'rgba(30,30,40,.82)'); gtext(ctx, label, w / 2 - tw / 2 - 6, h / 2 - fs * 1.45, fs, { fill: '#fff', align: 'center', maxW: tw - fs }); }
+  ctx.restore(); return h;
+}
+function fanPages(ctx, pages, area, P, lab, rotMax = 5) {
+  const k = pages.length; if (!k) return; const ratio = pages[0].cv.height / pages[0].cv.width;
+  const pw = Math.min(area.h / ratio * .96, area.w / (1 + (k - 1) * .6)); const step = k > 1 ? Math.min(pw * .98, (area.w - pw) / (k - 1)) : 0; const total = pw + step * (k - 1); const x0 = area.x + (area.w - total) / 2 + pw / 2;
+  for (let i = 0; i < k; i++) { const rot = k > 1 ? -rotMax + 2 * rotMax * i / (k - 1) : 0; const dy = k > 1 ? (i % 2 ? 8 : -6) : 0; pageCardU(ctx, pages[i].cv, x0 + step * i, area.y + area.h / 2 + dy, pw, rot, lab(pages[i]), P); }
+  return { pw, ph: pw * ratio };
+}
+function decor(ctx, W, H, c) {
+  const { P, f, seed } = c; const r = new Rng(seed); ctx.fillStyle = lg(ctx, 0, 0, 0, H, P.bg1, P.bg2); ctx.fillRect(0, 0, W, H);
+  ctx.save(); ctx.globalAlpha = P.dark ? .10 : .22; ctx.translate(W / 2, H * .22); for (let i = 0; i < 16; i++) { ctx.rotate(Math.PI / 8); ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-60, -Math.max(W, H) * 1.4); ctx.lineTo(60, -Math.max(W, H) * 1.4); ctx.closePath(); if (i % 2) { ctx.fillStyle = '#fff'; ctx.fill(); } } ctx.restore();
+  ctx.save(); ctx.globalAlpha = .35; ctx.fillStyle = '#fff'; [[.02, .98, 360], [.98, .55, 280], [.1, .62, 200]].forEach(([x, y, rad]) => { ctx.beginPath(); ctx.arc(W * x, H * y, rad, 0, 7); ctx.fill(); }); ctx.restore();
+  // ground glow
+  const gr = ctx.createLinearGradient(0, H * .8, 0, H); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(1, 'rgba(255,255,255,.55)'); ctx.fillStyle = gr; ctx.fillRect(0, H * .8, W, H * .2);
+  // festival motifs around the edges (partly hidden behind content)
+  const art = f.art; const spots = [[-.01, .30, 190, -12], [.97, .34, 175, 10], [.03, .70, 170, 8], [.95, .72, 190, -8], [.5, -.03, 150, 0], [.88, .03, 120, 14]];
+  spots.forEach(([x, y, s, rot], i) => { const id = art[(i + 1) % art.length]; ctx.save(); ctx.globalAlpha = .96; drawMotif(ctx, c.PS, id, W * x - s / 2, H * y - s / 2, s, s, 'color', { rot: rot * Math.PI / 180 }); ctx.restore(); });
+  const kind = /christ|snow|winter|newyear|epiphany|dongzhi/.test(f.id) ? 'snow' : /sakura|hina|tanabata|spring|setsubun/.test(f.id) ? 'petal' : 'confetti';
+  const cols = [P.acc, P.yel, '#4cc9f0', '#80ed99', '#fff'];
+  for (let i = 0; i < 70; i++) { const x = r.next() * W, y = r.next() * H, s = 5 + r.next() * 13; ctx.save(); ctx.globalAlpha = .55 + r.next() * .4; ctx.translate(x, y);
+    if (kind === 'snow') { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(0, 0, s * .45, 0, 7); ctx.fill(); if (i % 5 === 0) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.lineCap = 'round'; for (let a = 0; a < 3; a++) { ctx.rotate(Math.PI / 3); ctx.beginPath(); ctx.moveTo(-s * 1.1, 0); ctx.lineTo(s * 1.1, 0); ctx.stroke(); } } }
+    else if (kind === 'petal') { ctx.rotate(r.next() * 6); ctx.fillStyle = i % 3 ? '#ffc2d9' : '#fff'; ctx.beginPath(); ctx.ellipse(0, 0, s * .9, s * .5, 0, 0, 7); ctx.fill(); }
+    else { ctx.rotate(r.next() * 6); ctx.fillStyle = cols[i % cols.length]; if (i % 3 === 0) { ctx.beginPath(); ctx.arc(0, 0, s * .4, 0, 7); ctx.fill(); } else ctx.fillRect(-s * .5, -s * .22, s, s * .44); }
+    ctx.restore(); }
+  for (let i = 0; i < 9; i++) sparkle(ctx, r.next() * W, r.next() * H, 14 + r.next() * 20, i % 2 ? '#fff' : P.yel);
+}
+function shopBadge(ctx, cx, cy, rad, c) {
+  const { P, F, logo } = c; ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.3)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 6; ctx.beginPath(); ctx.arc(cx, cy, rad, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.restore();
+  ctx.beginPath(); ctx.arc(cx, cy, rad - 7, 0, 7); ctx.fillStyle = lg(ctx, 0, cy - rad, 0, cy + rad, '#3b6fe0', '#1c2a72'); ctx.fill();
+  if (logo && logo.complete && logo.naturalWidth) { ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, rad - 12, 0, 7); ctx.clip(); ctx.fillStyle = '#fff'; ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2); const s = Math.min((rad * 2 - 24) / logo.naturalWidth, (rad * 2 - 24) / logo.naturalHeight); ctx.drawImage(logo, cx - logo.naturalWidth * s / 2, cy - logo.naturalHeight * s / 2, logo.naturalWidth * s, logo.naturalHeight * s); ctx.restore(); }
+  else { const lang = scriptLang(F.shop); setFont(ctx, 40, '700', lang); const ls = wrap(ctx, F.shop, rad * 1.55).slice(0, 3); const sz = Math.min(rad * .46, 46 * (rad / 80)) / Math.max(1, ls.length * .72); ls.forEach((ln, i) => gtext(ctx, ln, cx, cy + (i - (ls.length - 1) / 2) * sz * 1.12, sz, { fill: i % 2 ? P.yel : '#fff', maxW: rad * 1.6, lang })); }
+  ctx.beginPath(); ctx.arc(cx, cy, rad + 1, 0, 7); ctx.lineWidth = 4; ctx.strokeStyle = P.acc; ctx.stroke();
+}
+function priceBurst(ctx, cx, cy, r, c) { const { P, F } = c; ctx.save(); ctx.translate(cx, cy); ctx.rotate(-.12); burst(ctx, 0, 0, r, 16, lg(ctx, 0, -r, 0, r, '#ff5252', '#c8102e'), '#fff'); gtext(ctx, F.only, 0, -r * .5, r * .26, { fill: '#fff', maxW: r * 1.1 }); gtext(ctx, F.price, 0, r * .03, r * .55, { fill: P.yel, stroke: '#9d0b24', sw: .12, maxW: r * 1.35 }); if (F.oldPrice) { gtext(ctx, F.oldPrice, 0, r * .56, r * .27, { fill: '#ffe1e1', maxW: r }); const w = Math.min(ctx.measureText(F.oldPrice).width, r); ctx.beginPath(); ctx.moveTo(-w / 2, r * .56); ctx.lineTo(w / 2, r * .56); ctx.lineWidth = 4; ctx.strokeStyle = '#fff'; ctx.stroke(); } ctx.restore(); }
+function badgeRow(ctx, x, y, c, align) { // small sticker chips: age / answers / A4 / instant
+  const { P, F, o, b } = c; const items = []; if (o.showAge) items.push([F.ageBadge, P.yel, '#5a3b00']); if (o.showAns) items.push([F.ansBadge, '#4ade80', '#064e2b']); items.push([b.paper === 'a4' ? 'A4 · PDF' : 'Letter · PDF', '#fff', P.cardText || P.navy]); let cx = x;
+  items.forEach(([t, bg, fg]) => { const lang = scriptLang(t); setFont(ctx, 30, '700', lang); const w = Math.min(ctx.measureText(t).width + 36, 260); const left = align === 'center' ? 0 : 0; pillU(ctx, cx, y, w, 46, bg, { stroke: '#fff', lw: 4 }); gtext(ctx, t, cx + w / 2, y + 24, 28, { fill: fg, maxW: w - 24, lang }); cx += w + 10; });
+  return cx - x;
+}
+function featureBlock(ctx, F, x, y, w, h, c, lines) {
+  const { P } = c; let size = 40; const lang = scriptLang(F.f1 + F.f2); let ls;
+  for (; size >= 22; size -= 2) { setFont(ctx, size, '700', lang); ls = lines.map(t => wrap(ctx, t, w - size * 1.9)); const tot = ls.reduce((a, l) => a + l.length, 0) * size * 1.18 + (lines.length - 1) * size * .5; if (tot <= h) break; }
+  setFont(ctx, size, '700', lang); const all = ls.reduce((a, l) => a + l.length, 0); const tot = all * size * 1.18 + (lines.length - 1) * size * .5; let yy = y + (h - tot) / 2;
+  lines.forEach((t, i) => { checkIcon(ctx, x + size * .62, yy + size * .62, size * .62); ls[i].forEach((ln, j) => { gtext(ctx, ln, x + size * 1.55, yy + size * .62 + j * size * 1.18, size, { align: 'left', fill: P.cardText, lang, maxW: w - size * 1.6 }); }); yy += ls[i].length * size * 1.18 + size * .5; });
+}
+function ctaBar(ctx, x, y, w, h, c) {
+  const { P, F } = c; ctx.save(); ctx.shadowColor = 'rgba(180,0,80,.35)'; ctx.shadowBlur = 16; ctx.shadowOffsetY = 6; pillU(ctx, x, y, w, h, lg(ctx, 0, y, 0, y + h, '#ff5c9f', '#e0267a'), { stroke: '#fff', lw: 6 }); ctx.restore();
+  const hw = w / 2; line(ctx, x + hw, y + h * .15, x + hw, y + h * .85, 5, '#fff');
+  [[F.step1, 0, 'like', '1'], [F.step2, 1, 'share', '2']].forEach(([t, i, kind, num]) => { const bx = x + i * hw; circle(ctx, bx + h * .38, y + h * .3, h * .17, { fill: P.yel, stroke: '#c8102e', lw: 4 }); gtext(ctx, num, bx + h * .38, y + h * .31, h * .24, { fill: '#c8102e', lang: 'en' }); const tw = hw - h * 1.8; glines(ctx, t, bx + h * .78 + tw / 2, y + h / 2 - (wrapCount(ctx, t, tw, h * .3) - 1) * h * .17, h * .3, tw, { fill: '#fff', stroke: '#b01462', sw: .12 }); iconCircle(ctx, bx + hw - h * .52, y + h / 2, h * .38, kind); });
+}
+function wrapCount(ctx, t, w, size) { setFont(ctx, size, '700', scriptLang(t)); return Math.min(2, wrap(ctx, t, w).length); }
+function bottomBar(ctx, x, y, w, h, c) { const { P, F, PS } = c; ctx.save(); ctx.shadowColor = 'rgba(180,120,0,.4)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 6; pillU(ctx, x, y, w, h, lg(ctx, 0, y, 0, y + h, '#ffe066', '#ffbe0b'), { stroke: '#fff', lw: 6 }); ctx.restore(); drawMotif(ctx, PS, 'gift', x - 6, y - h * .3, h * 1.45, h * 1.45, 'color'); gtext(ctx, F.bottom, x + w / 2 + h * .55, y + h / 2 + 2, h * .5, { fill: '#1c2a72', maxW: w - h * 2.2, stroke: '#fff', sw: .1 }); }
+function speech(ctx, x, y, w, h, t, c) { const { P } = c; ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.2)'; ctx.shadowBlur = 10; ctx.beginPath(); rr(ctx, x, y, w, h, h * .4); ctx.fillStyle = '#fff'; ctx.fill(); ctx.beginPath(); ctx.moveTo(x + w * .72, y + h - 2); ctx.lineTo(x + w * .86, y + h + h * .32); ctx.lineTo(x + w * .52, y + h - 2); ctx.closePath(); ctx.fill(); ctx.restore(); glines(ctx, t, x + w / 2, y + h / 2 - (wrapCount(ctx, t, w - 30, h * .38) - 1) * h * .2, h * .38, w - 30, { fill: P.acc }); }
+function titleBlock(ctx, x, y, w, c, sizeA, sizeB) { const { P, F } = c; const out = P.titleOut; gtext(ctx, F.titleA, x, y, sizeA, { fill: P.title, stroke: out, sw: .24, maxW: w, shadow: 'rgba(30,40,120,.25)' }); gtext(ctx, F.titleB, x, y + sizeA * .98 + sizeB * .1, sizeB, { fill: P.acc, stroke: out, sw: .2, maxW: w, shadow: 'rgba(120,20,60,.3)' }); }
+function topRibbon(ctx, x, y, w, h, c) { const { P, F, PS } = c; ribbonU(ctx, x, y, w, h, P.acc, '#a3123f'); gtext(ctx, F.top, x + w / 2, y + h / 2 + 2, h * .66, { fill: P.yel, stroke: '#7a0c2e', sw: .14, maxW: w - h * 1.6, shadow: '#7a0c2e' }); }
+function subPill(ctx, cx, y, w, h, c) { const { P, F } = c; pillU(ctx, cx - w / 2, y, w, h, lg(ctx, 0, y, 0, y + h, '#fff7c2', '#ffd23f'), { stroke: '#fff', lw: 5 }); gtext(ctx, F.sub, cx - h * .3, y + h / 2 + 1, h * .56, { fill: '#2a2a6a', maxW: w - h * 2.2 }); pdfIcon(ctx, cx + w / 2 - h * 1.1, y - h * .28, h * 1.1); }
+
+/* ---------- layouts ---------- */
+const LAYOUT = {};
+function header(ctx, c) { const { PS } = c; shopBadge(ctx, 92, 100, 66, c); topRibbon(ctx, 215, 28, 735, 92, c); drawMotif(ctx, PS, 'gift', 150, 10, 130, 130, 'color'); titleBlock(ctx, 540, 160, 900, c, 62, 86); subPill(ctx, 520, 288, 600, 56, c); return 372; }
+function stackLayout(c) { const { Hu } = c; const ctaY = Hu - 228, botY = Hu - 108; return { ctaY, botY, badgesY: ctaY - 58 }; }
+function cardBox(ctx, c, cx, cy, cw, ch, withMain) { const { P, F } = c; ctx.save(); ctx.shadowColor = 'rgba(30,40,120,.3)'; ctx.shadowBlur = 20; rr(ctx, cx, cy, cw, ch, 34); ctx.fillStyle = 'rgba(255,255,255,.96)'; ctx.fill(); ctx.restore(); rr(ctx, cx, cy, cw, ch, 34); ctx.lineWidth = 5; ctx.strokeStyle = '#fff'; ctx.stroke(); rr(ctx, cx + 5, cy + 5, cw - 10, ch - 10, 30); ctx.lineWidth = 3; ctx.strokeStyle = P.acc2; ctx.stroke();
+  ribbonU(ctx, cx + 36, cy - 34, cw - 72, 60, P.acc, '#a3123f'); gtext(ctx, F.cardTop, cx + cw / 2, cy - 4, 34, { fill: '#fff', stroke: '#7a0c2e', sw: .14, maxW: cw - 160 }); if (withMain) gtext(ctx, F.cardMain, cx + cw / 2, cy + 56, 54, { fill: P.acc, stroke: '#fff', sw: .14, maxW: cw - 40, shadow: 'rgba(120,20,60,.25)' }); }
+function bottomStack(ctx, c, withCta) { const { Hu, F } = c; const s = stackLayout(c); if (withCta) ctaBar(ctx, 30, s.ctaY, 940, 100, c); bottomBar(ctx, 90, s.botY, 850, 78, c); return s; }
+LAYOUT.burst = (ctx, c) => {
+  const { Hu, P, F, o, pages } = c; const y0 = header(ctx, c); const s = stackLayout(c); const stack = Hu > 1450; const midEnd = s.badgesY - 8; const midH = midEnd - y0;
+  if (!stack) {
+    fanPages(ctx, pages.slice(0, 3), { x: 10, y: y0, w: 575, h: midH }, P, c.lab, 4);
+    const cx = 603, cw = 382, cy = y0 + 34, ch = midH - 38; cardBox(ctx, c, cx, cy, cw, ch, true); featureBlock(ctx, F, cx + 24, cy + 92, cw - 40, ch - 104, c, [F.f1, F.f2, F.f3, F.f4]);
+  } else {
+    const ph = midH * .62; fanPages(ctx, pages.slice(0, 3), { x: 20, y: y0, w: 960, h: ph }, P, c.lab, 4);
+    const cx = 60, cw = 880, cy = y0 + ph + 56, ch = midEnd - cy; cardBox(ctx, c, cx, cy, cw, ch, false); gtext(ctx, F.cardMain, cx + cw / 2, cy + 46, 50, { fill: P.acc, stroke: '#fff', sw: .14, maxW: cw - 60 }); featureBlock(ctx, F, cx + 50, cy + 84, cw - 90, ch - 96, c, [F.f1, F.f2, F.f3, F.f4]);
+  }
+  if (o.showPrice) priceBurst(ctx, 92, y0 + 28, 86, c); if (o.showBadges) badgeRow(ctx, 30, s.badgesY, c);
+  speech(ctx, 600, s.badgesY - 6, 370, 54, F.bubble, c); bottomStack(ctx, c, true);
+};
+LAYOUT.grid = (ctx, c) => {
+  const { Hu, P, F, o, pages } = c; const y0 = header(ctx, c); const tall = Hu >= 1150; const s = stackLayout(c); const chipsY = (tall ? s.ctaY : s.botY) - 14 - 182; const badgesY = chipsY - 56;
+  fanPages(ctx, pages.slice(0, 4), { x: 15, y: y0, w: 970, h: badgesY - 6 - y0 }, P, c.lab, 6);
+  const cw = 470, chh = 84; [F.f1, F.f2, F.f3, F.f4].forEach((t, i) => { const x = 20 + (i % 2) * (cw + 20), y = chipsY + ((i / 2) | 0) * (chh + 14); pillU(ctx, x, y, cw, chh, 'rgba(255,255,255,.96)', { stroke: P.acc2, lw: 4 }); checkIcon(ctx, x + 44, y + chh / 2, 28); glines(ctx, t, x + 80 + (cw - 100) / 2, y + chh / 2 - (wrapCount(ctx, t, cw - 100, 32) - 1) * 18, 32, cw - 100, { fill: P.cardText, maxW: cw - 100 }); });
+  if (o.showBadges) badgeRow(ctx, 30, badgesY, c); if (o.showPrice) priceBurst(ctx, 900, y0 + 30, 88, c); bottomStack(ctx, c, tall);
+};
+LAYOUT.hero = (ctx, c) => {
+  const { Hu, P, F, o, pages, PS, f } = c; const y0 = header(ctx, c); const s = stackLayout(c); const aTop = y0 - 12, aBot = s.badgesY - 10; const R = Math.min(235, (aBot - aTop) / 2 - 8), cy = (aTop + aBot) / 2;
+  if (pages[0]) pageCardU(ctx, pages[0].cv, 235, cy + R * .25, Math.min(260, R * 1.3), -9, c.lab(pages[0]), P); if (pages[1]) pageCardU(ctx, pages[1].cv, 765, cy + R * .25, Math.min(260, R * 1.3), 9, c.lab(pages[1]), P);
+  ctx.save(); ctx.shadowColor = 'rgba(30,40,120,.35)'; ctx.shadowBlur = 24; ctx.beginPath(); ctx.arc(500, cy, R, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.restore(); ctx.beginPath(); ctx.arc(500, cy, R, 0, 7); ctx.lineWidth = 8; ctx.strokeStyle = P.acc; ctx.stroke(); ctx.beginPath(); ctx.arc(500, cy, R - 16, 0, 7); ctx.lineWidth = 3; ctx.setLineDash([10, 10]); ctx.strokeStyle = P.acc2; ctx.stroke(); ctx.setLineDash([]);
+  drawMotif(ctx, PS, f.art[0], 500 - R * .6, cy - R * .6, R * 1.2, R * 1.2, 'color'); const orb = f.art.slice(1, 7); orb.forEach((id, i) => { const a = -Math.PI / 2 + i * 2 * Math.PI / orb.length; const sz = R * .3; drawMotif(ctx, PS, id, 500 + Math.cos(a) * (R + 4) - sz / 2, cy + Math.sin(a) * (R + 4) - sz / 2, sz, sz, 'color'); });
+  const ph = Math.min(100, (R * 1.4) / 2 - 6); [[F.f1, 14, cy - R * .75], [F.f2, 14, cy - R * .75 + ph + 14], [F.f3, 776, cy - R * .75], [F.f4, 776, cy - R * .75 + ph + 14]].forEach(([t, x, y]) => { pillU(ctx, x, y, 210, ph, 'rgba(255,255,255,.97)', { stroke: P.acc2, lw: 4 }); checkIcon(ctx, x + 26, y + ph / 2, 19); glines(ctx, t, x + 125, y + ph / 2 - (wrapCount(ctx, t, 150, 25) - 1) * 14, 25, 150, { fill: P.cardText, maxW: 150 }); });
+  if (o.showBadges) badgeRow(ctx, 30, s.badgesY, c); if (o.showPrice) priceBurst(ctx, 880, y0 + 40, 86, c); speech(ctx, 600, s.badgesY - 6, 370, 54, F.bubble, c); bottomStack(ctx, c, true);
+};
+LAYOUT.wide = (ctx, c) => { // landscape 1200x630  -> u-space 1000 x 525
+  const { Hu, P, F, o, pages, PS } = c; shopBadge(ctx, 66, 68, 46, c); topRibbon(ctx, 140, 24, 410, 66, c); titleBlock(ctx, 320, 130, 470, c, 46, 60); subPill(ctx, 320, 205, 400, 44, c);
+  featureBlock(ctx, F, 30, 262, 520, 110, c, [F.f1, F.f2, F.f3]);
+  fanPages(ctx, pages.slice(0, 3), { x: 585, y: 14, w: 405, h: Hu - 40 }, P, c.lab, 5);
+  if (o.showPrice) priceBurst(ctx, 900, 430, 66, c); if (o.showBadges) badgeRow(ctx, 30, 378, c); bottomBar(ctx, 40, Hu - 74, 540, 56, c);
+};
+async function renderPromo(b, built, o, canvas) {
+  const [W, H] = PROMO_SIZES[o.size] || PROMO_SIZES.square; const k = o.scale || 1; canvas.width = Math.round(W * k); canvas.height = Math.round(H * k); const ctx = canvas.getContext('2d');
+  const u = W / 1000; const Hu = H / u; const f = FEST_BY_ID[b.fest]; const P = promoStyle(o.style, f, o.lang); const F = o.F; const wide = W / H > 1.5; const nP = wide ? 3 : (o.layout === 'hero' ? 2 : (o.layout === 'grid' ? 4 : 3));
+  const wm = o.showWm ? o.wm : null; const pages = (await samplePageCanvases(b, built, Math.max(3, nP), wm, 4)).slice(0, nP);
+  const total = b.pages.length; const lab = pg => o.showPageNo ? fillTpl(F.pageTpl, { i: pg.no, n: total }) : '';
+  const PS = { ppm: 1.7, pending: [] }; const c = { Hu, P, F, o, b, pages, f, lab, PS, logo: o.logoImg, seed: hash32(f.id + o.lang) };
+  for (let pass = 0; pass < 4; pass++) {
+    PS.pending = []; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height); ctx.setTransform(k, 0, 0, k, 0, 0); ctx.save(); ctx.scale(u, u); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    decor(ctx, 1000, Hu, c); (wide ? LAYOUT.wide : LAYOUT[o.layout] || LAYOUT.burst)(ctx, c); ctx.restore();
+    if (!PS.pending.length) break; await Promise.all(PS.pending);
+  }
+  return canvas;
+}
+
 /* ===== UI core: state, storage, router, helpers, dashboard, calendar ===== */
 const LS_KEY = 'fwm.v1';
 const PSTATUS = { planned: ['วางแผนไว้', 'Planned', '#94a3b8'], progress: ['กำลังทำ', 'In Progress', '#f59e0b'], done: ['เสร็จแล้ว', 'Completed', '#10b981'], ready: ['พร้อมขาย', 'Ready to Publish', '#6366f1'], published: ['วางขายแล้ว', 'Published', '#ec4899'] };
@@ -1576,7 +1787,7 @@ function projectSave(b, extra) { // b = bundle object
   saveState(); return clean;
 }
 /* ---- router ---- */
-const ROUTES = [['dashboard', '🏠', 'แดชบอร์ด', 'Dashboard'], ['calendar', '📅', 'ปฏิทินเทศกาล', 'Festival Calendar'], ['generator', '🧩', 'สร้างใบงาน', 'Worksheet Generator'], ['artwork', '🎨', 'คลังภาพ', 'Artwork Library'], ['projects', '📁', 'โปรเจกต์ของฉัน', 'My Projects'], ['selling', '🏷️', 'ผู้ช่วยขาย', 'Selling Assistant'], ['mockup', '🖼️', 'สตูดิโอภาพสินค้า', 'Mockup Studio'], ['settings', '⚙️', 'ตั้งค่าและสำรองข้อมูล', 'Settings & Backup']];
+const ROUTES = [['dashboard', '🏠', 'แดชบอร์ด', 'Dashboard'], ['calendar', '📅', 'ปฏิทินเทศกาล', 'Festival Calendar'], ['generator', '🧩', 'สร้างใบงาน', 'Worksheet Generator'], ['artwork', '🎨', 'คลังภาพ', 'Artwork Library'], ['projects', '📁', 'โปรเจกต์ของฉัน', 'My Projects'], ['selling', '🏷️', 'ผู้ช่วยขาย', 'Selling Assistant'], ['mockup', '🖼️', 'สตูดิโอภาพสินค้า', 'Mockup Studio'], ['promo', '🎁', 'กราฟิกโปรโมต', 'Promo Graphics'], ['settings', '⚙️', 'ตั้งค่าและสำรองข้อมูล', 'Settings & Backup']];
 function parseHash() { const h = location.hash.replace(/^#\/?/, ''); const [path, q] = h.split('?'); const [name, ...rest] = (path || 'dashboard').split('/'); const params = Object.fromEntries(new URLSearchParams(q || '')); return { name: ROUTES.find(r => r[0] === name) ? name : 'dashboard', arg: rest.join('/'), params }; }
 const go = (route, q) => { location.hash = '#/' + route + (q ? '?' + new URLSearchParams(q).toString() : ''); };
 const VIEWS = {};
@@ -1765,7 +1976,7 @@ async function renderEditor() {
   <aside class="side"><div class="card"><h3>📤 ${tt('ส่งออกไฟล์', 'Export')}</h3><label class="lbl">${tt('ความละเอียด', 'Resolution')}</label><select data-m="settings.dpi" data-num="1" data-root="st" id="dpi">${[150, 200, 300].map(v => `<option value="${v}" ${(st.settings.dpi || 300) == v ? 'selected' : ''}>${v} DPI${v === 300 ? ' (' + tt('แนะนำ', 'recommended') + ')' : ''}</option>`).join('')}</select>
    <div class="col gap"><button class="btn pri" data-a="eExp" data-p="all">📄 ${tt('PDF รวมทั้งชุด', 'Single PDF (complete)')}</button><button class="btn" data-a="eExp" data-p="worksheets">📝 ${tt('PDF ใบงาน', 'Worksheet PDF')}</button><button class="btn" data-a="eExp" data-p="answers">✅ ${tt('PDF เฉลย', 'Answer Key PDF')}</button><button class="btn" data-a="eExp" data-p="zip">🗜 ${tt('ZIP ชุดสินค้า', 'ZIP bundle')}</button><button class="btn" data-a="eValidate">🔍 ${tt('ตรวจสอบก่อนส่งออก', 'Validate')}</button></div>
    <div id="prog" class="prog" hidden><div></div><span></span></div><div id="issues">${issuesHtml()}</div><div id="dls">${dlsHtml()}</div></div>
-   <div class="card"><h3>🏷️ ${tt('ไปต่อ', 'Next')}</h3><div class="col gap"><a class="btn" href="#/selling/${b.id}">${tt('ผู้ช่วยขาย (Etsy / TPT / ไทย)', 'Selling Assistant')}</a><a class="btn" href="#/mockup/${b.id}">${tt('สตูดิโอภาพสินค้า', 'Mockup Studio')}</a></div></div></aside></div>`;
+   <div class="card"><h3>🏷️ ${tt('ไปต่อ', 'Next')}</h3><div class="col gap"><a class="btn" href="#/selling/${b.id}">${tt('ผู้ช่วยขาย (Etsy / TPT / ไทย)', 'Selling Assistant')}</a><a class="btn" href="#/mockup/${b.id}">${tt('สตูดิโอภาพสินค้า', 'Mockup Studio')}</a><a class="btn" href="#/promo/${b.id}">🎁 ${tt('กราฟิกโปรโมต', 'Promo Graphics')}</a></div></div>${sampleCardHtml(b)}</aside></div>`;
   $('#pv').parentElement.dataset.paper = b.paper;
   paintPreview(); paintThumbs();
 }
@@ -1865,7 +2076,7 @@ VIEWS.projects = async ({ params }) => {
   const sf = params.s || 'all'; const list = st.projects.filter(p => sf === 'all' || p.status === sf).sort((a, b) => b.updated - a.updated);
   $('#main').innerHTML = `<div class="row wrap gap between"><h1>📁 ${tt('โปรเจกต์ของฉัน', 'My Projects')}</h1><div class="row gap"><button class="btn pri" data-a="go" data-r="generator" data-q="new=1">＋ ${tt('สร้างใหม่', 'New')}</button><label class="btn">⬆ ${tt('นำเข้า JSON', 'Import JSON')}<input type="file" id="pimp" accept="application/json,.json" hidden></label></div></div>
   <div class="chips scroll"><a class="chip ${sf === 'all' ? 'on' : ''}" href="#/projects">${tt('ทั้งหมด', 'All')} (${st.projects.length})</a>${Object.keys(PSTATUS).map(k => `<a class="chip ${sf === k ? 'on' : ''}" style="--c:${PSTATUS[k][2]}" href="#/projects?s=${k}">${PSTATUS[k][st.ui === 'th' ? 0 : 1]} (${st.projects.filter(p => p.status === k).length})</a>`).join('')}</div>
-  <div class="pgrid">${list.map(p => { const f = FEST_BY_ID[p.fest]; if (!f) return ''; return `<div class="pcard" style="--c:${CATS[f.cat].c}"><div class="pthumb">${f.art.slice(0, 4).map(a => motifThumb(a, 'color', 40)).join('')}</div><b>${esc(p.name)}</b><div class="sm mut">${esc(f.en)} · ${tt('อายุ', 'age')} ${p.age} · ${p.pages.length} ${tt('หน้า', 'pp')}</div><select data-a="pStatus" data-id="${p.id}">${Object.keys(PSTATUS).map(k => `<option value="${k}" ${p.status === k ? 'selected' : ''}>${PSTATUS[k][st.ui === 'th' ? 0 : 1]}</option>`).join('')}</select><div class="row wrap gap"><button class="btn sm pri" data-a="openProject" data-id="${p.id}">${tt('เปิด', 'Open')}</button><button class="btn sm" data-a="pDup" data-id="${p.id}">${tt('ทำสำเนา', 'Duplicate')}</button><button class="btn sm" data-a="pExp" data-id="${p.id}">JSON</button><a class="btn sm" href="#/selling/${p.id}">🏷️</a><a class="btn sm" href="#/mockup/${p.id}">🖼️</a><button class="btn sm bad" data-a="pDel" data-id="${p.id}">🗑</button></div></div>`; }).join('') || `<p class="mut">${tt('ยังไม่มีโปรเจกต์ในหมวดนี้', 'No projects here yet')}</p>`}</div>`;
+  <div class="pgrid">${list.map(p => { const f = FEST_BY_ID[p.fest]; if (!f) return ''; return `<div class="pcard" style="--c:${CATS[f.cat].c}"><div class="pthumb">${f.art.slice(0, 4).map(a => motifThumb(a, 'color', 40)).join('')}</div><b>${esc(p.name)}</b><div class="sm mut">${esc(f.en)} · ${tt('อายุ', 'age')} ${p.age} · ${p.pages.length} ${tt('หน้า', 'pp')}</div><select data-a="pStatus" data-id="${p.id}">${Object.keys(PSTATUS).map(k => `<option value="${k}" ${p.status === k ? 'selected' : ''}>${PSTATUS[k][st.ui === 'th' ? 0 : 1]}</option>`).join('')}</select><div class="row wrap gap"><button class="btn sm pri" data-a="openProject" data-id="${p.id}">${tt('เปิด', 'Open')}</button><button class="btn sm" data-a="pDup" data-id="${p.id}">${tt('ทำสำเนา', 'Duplicate')}</button><button class="btn sm" data-a="pExp" data-id="${p.id}">JSON</button><a class="btn sm" href="#/selling/${p.id}">🏷️</a><a class="btn sm" href="#/mockup/${p.id}">🖼️</a><a class="btn sm" href="#/promo/${p.id}">🎁</a><button class="btn sm bad" data-a="pDel" data-id="${p.id}">🗑</button></div></div>`; }).join('') || `<p class="mut">${tt('ยังไม่มีโปรเจกต์ในหมวดนี้', 'No projects here yet')}</p>`}</div>`;
   $('#pimp').onchange = async e => { try { const f = e.target.files[0]; if (!f) return; const d = JSON.parse(await f.text()); const arr = Array.isArray(d) ? d : d.projects ? d.projects : [d]; let n = 0; arr.forEach(p => { if (p && p.fest && FEST_BY_ID[p.fest] && Array.isArray(p.pages)) { p.id = 'i' + uid(); p.updated = Date.now(); p.brand = sanitizeBrand(p.brand || {}); st.projects.unshift(p); n++; } }); saveState(); toast(n + ' ' + tt('โปรเจกต์นำเข้าแล้ว', 'project(s) imported'), n ? 'ok' : 'err'); route(); } catch (err) { toast(tt('ไฟล์ JSON ไม่ถูกต้อง', 'Invalid JSON file'), 'err'); } };
 };
 document.addEventListener('change', e => { const el = e.target.closest('[data-a="pStatus"]'); if (!el) return; const p = projectById(el.dataset.id); if (p) { p.status = el.value; p.updated = Date.now(); saveState(); toast(tt('อัปเดตสถานะแล้ว', 'Status updated'), 'ok'); } });
@@ -1964,10 +2175,88 @@ async function runSelfTests() {
   await t('ZIP writer: CRC and directory read back', async () => { const z = buildZip([{ name: 'a.txt', data: u8('hello') }, { name: 'ไทย.txt', data: u8('สวัสดี') }]); const ab = new Uint8Array(await z.arrayBuffer()); const dv = new DataView(ab.buffer); const e = ab.length - 22; if (dv.getUint32(e, true) !== 0x06054b50 || dv.getUint16(e + 10, true) !== 2) return 'bad EOCD'; return dv.getUint32(14, true) === crc32(u8('hello')) || 'crc'; });
   await t('mockup image renders (2000×2000)', async () => { const b = newBundle({ fest: 'songkran', acts: ['maze'], pagesN: 2, seed: 1 }); const cv = await makeMockup('cover', b, buildBundle(b, {}), { lang: 'en' }); return cv.width === 2000 || 'size'; });
   await t('selling text: Etsy title ≤ 140 chars, ≤ 13 tags ≤ 20 chars', () => { for (const f of FESTS) { const b = newBundle({ fest: f.id, acts: ['maze'], pagesN: 1 }); const e = sellingTexts(b, { S: makeS(b, {}), items: [{ type: 'maze' }] }).etsy; if (e.title.length > 140 || e.tags.length > 13 || e.tags.some(x => x.length > 20)) return f.id; } return true; });
+  await t('watermark renders on sample page', async () => { const b = newBundle({ fest: 'songkran', acts: ['maze', 'coloring', 'dots'], pagesN: 3, seed: 3 }); const built = buildBundle(b, {}); const pg = pickSamples(b, built, 3)[0]; const a = document.createElement('canvas'), c = document.createElement('canvas'); await renderPage(built.S, pg, a, 2); await renderPage(Object.assign({}, built.S, { wm: { a: 'SAMPLE', b: 'EXAMPLE' } }), pg, c, 2); const da = a.getContext('2d').getImageData(0, 0, a.width, a.height).data, dc = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let diff = 0; for (let i = 0; i < da.length; i += 4) if (Math.abs(da[i + 1] - dc[i + 1]) > 6) diff++; return diff > 400 || 'no watermark pixels'; });
+  await t('sample pages: 3-5 distinct types', () => { const b = newBundle({ fest: 'christmas', acts: ['maze', 'coloring', 'dots', 'matching', 'counting', 'wordsearch'], pagesN: 8, seed: 5 }); const built = buildBundle(b, {}); const s = pickSamples(b, built, 5); return (s.length === 5 && new Set(s.map(x => x.type)).size === 5) || 'bad pick'; });
+  await t('promo graphics render (5 languages × sizes)', async () => { const b = newBundle({ fest: 'christmas', acts: ['maze', 'coloring', 'dots', 'wordsearch'], pagesN: 4, seed: 2 }); const built = buildBundle(b, {}); for (const [lang, size] of [['th', 'square'], ['en', 'wide'], ['zh', 'portrait'], ['ja', 'story'], ['ko', 'pin']]) { const cv = document.createElement('canvas'); await renderPromo(b, built, { size, layout: 'burst', style: 'auto', lang, F: promoDefaults(b, built, lang, 'free'), showWm: true, wm: { a: 'SAMPLE', b: 'EXAMPLE' }, showBadges: true, showPageNo: true, scale: .4 }, cv); if (cv.width !== Math.round(PROMO_SIZES[size][0] * .4)) return 'size ' + size; const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; const seen = new Set(); for (let i = 0; i < d.length; i += 4 * 97) seen.add((d[i] >> 5) + ',' + (d[i + 1] >> 5) + ',' + (d[i + 2] >> 5)); if (seen.size < 12) return 'blank ' + lang; } return true; });
+  await t('sample PDF has n pages', async () => { const b = newBundle({ fest: 'songkran', acts: ['maze', 'coloring', 'dots', 'matching'], pagesN: 5, seed: 4 }); const built = buildBundle(b, {}); const blob = await renderPDF(b, built, 'samples', { dpi: 72, quality: .6, n: 4, wm: { a: 'SAMPLE', b: 'EXAMPLE' } }); const txt = new TextDecoder('latin1').decode(new Uint8Array(await blob.arrayBuffer())); const m = txt.match(/\/Type \/Page\b(?!s)/g); return (m && m.length === 4) || 'pages ' + (m && m.length); });
   await t('storage round-trip', () => { localStorage.setItem('fwm.test', '1'); const ok = localStorage.getItem('fwm.test') === '1'; localStorage.removeItem('fwm.test'); return ok; });
   return R;
 }
 ACTIONS.selfTest = async () => { const box = $('#tres'); box.innerHTML = '<div class="spin"></div>'; const R = await runSelfTests(); const ok = R.filter(r => r.ok).length; box.innerHTML = `<p class="${ok === R.length ? 'ok' : 'bad'}"><b>${ok}/${R.length}</b> ${tt('ผ่าน', 'passed')}</p><table class="tt">${R.map(r => `<tr class="${r.ok ? 'ok' : 'bad'}"><td>${r.ok ? '✔' : '✖'}</td><td>${esc(r.name)}${r.detail ? `<br><small>${esc(r.detail)}</small>` : ''}</td></tr>`).join('')}</table>`; window.__selftest = R; };
+
+/* ===== UI: sample pages (watermark) + Promo Graphics Studio ===== */
+function smpOf(b, built) { if (!b.smp) { const lg = (built && built.S.lang.p) || (b.lang && b.lang.p) || 'en'; b.smp = { n: 4, a: 'SAMPLE', b: wmDefault(lg).b }; } return b.smp; }
+async function exportSamples(b, built, kind, onProg) {
+  const sm = smpOf(b, built); const wm = { a: String(sm.a || '').slice(0, 30), b: String(sm.b || '').slice(0, 30) }; const n = clamp(+sm.n || 4, 3, 5);
+  const base = safeName(FEST_BY_ID[b.fest].en + ' ' + b.year + ' Ages ' + b.age + ' Sample'); const dpi = Math.min(+st.settings.dpi || 300, 150);
+  if (kind === 'pdf') return registerDownload(await renderPDF(b, built, 'samples', { dpi, quality: st.settings.quality || .9, n, wm, title: base, onProgress: onProg }), base + '.pdf');
+  const S = Object.assign({}, built.S, { wm }); const list = pickSamples(b, built, n); const files = [];
+  for (let i = 0; i < list.length; i++) { const cv = document.createElement('canvas'); await renderPage(S, list[i], cv, 200 / 25.4); files.push({ name: base + ' ' + (i + 1) + '.png', data: new Uint8Array(await (await canvasPNG(cv)).arrayBuffer()) }); if (onProg) onProg((i + 1) / list.length, i + 1, list.length); }
+  return registerDownload(buildZip(files), base + ' Images.zip');
+}
+const sampleCardHtml = b => { const sm = smpOf(b, G.built); return `<div class="card"><h3>🔖 ${tt('ใบงานตัวอย่าง (มีลายน้ำ)', 'Sample pages (watermarked)')}</h3><p class="mut sm">${tt('เลือกหน้าตัวอย่าง 3–5 หน้า (คนละแบบ) พร้อมลายน้ำ ใช้โพสต์โปรโมตหรือแนบหน้าสินค้า', 'Pick 3–5 different pages with a watermark for listings and promo posts.')}</p>
+ <label class="lbl">${tt('จำนวนหน้าตัวอย่าง', 'Number of sample pages')}</label><select data-m="bundle.smp.n" data-num="1">${[3, 4, 5].map(v => `<option value="${v}" ${+sm.n === v ? 'selected' : ''}>${v}</option>`).join('')}</select>
+ <label class="lbl">${tt('ข้อความลายน้ำ (บรรทัดใหญ่)', 'Watermark text (main)')}</label><input data-m="bundle.smp.a" value="${esc(sm.a)}" maxlength="30"><label class="lbl">${tt('ข้อความลายน้ำ (บรรทัดรอง)', 'Watermark text (second line)')}</label><input data-m="bundle.smp.b" value="${esc(sm.b)}" maxlength="30">
+ <div class="col gap" style="margin-top:8px"><button class="btn" data-a="eSamp" data-k="pdf">🔖 ${tt('PDF ตัวอย่าง', 'Sample PDF')}</button><button class="btn" data-a="eSamp" data-k="png">🖼 ${tt('ภาพตัวอย่าง (ZIP รูป PNG)', 'Sample images (PNG ZIP)')}</button></div></div>`; };
+ACTIONS.eSamp = async el => {
+  if (G.busy) { toast(tt('กำลังสร้างไฟล์อยู่ — รอสักครู่', 'Busy — please wait'), 'err'); return; }
+  try { G.busy = true; await ensureCustom(); setProg(0, '…'); const rec = await exportSamples(G.bundle, G.built, el.dataset.k, (v, i, n) => setProg(v, `${i || ''}/${n || ''}`)); persist(); $('#dls').innerHTML = dlsHtml(); offerDownload(rec); }
+  catch (e) { console.error(e); toast(e.message, 'err'); } finally { G.busy = null; setProg(null); }
+};
+
+/* ---------- Promo studio ---------- */
+const PROMO = { t: 0, seq: 0, logo: null, logoSrc: '', ctx: null };
+const PF_FIELDS = [['shop', 'ชื่อร้าน (ในวงกลม)', 'Shop name (badge)'], ['top', 'ริบบิ้นหัวข้อ', 'Top ribbon'], ['titleA', 'ชื่อ บรรทัด 1', 'Title line 1'], ['titleB', 'ชื่อ บรรทัด 2 (เทศกาล)', 'Title line 2 (festival)'], ['sub', 'ป้ายรอง', 'Sub-title pill'], ['cardTop', 'หัวการ์ด', 'Card heading'], ['cardMain', 'ชื่อในการ์ด', 'Card main'], ['f1', 'จุดเด่น 1', 'Feature 1'], ['f2', 'จุดเด่น 2', 'Feature 2'], ['f3', 'จุดเด่น 3', 'Feature 3'], ['f4', 'จุดเด่น 4', 'Feature 4'], ['step1', 'ปุ่ม 1', 'Button 1'], ['step2', 'ปุ่ม 2', 'Button 2'], ['bubble', 'ฟองคำพูด', 'Speech bubble'], ['bottom', 'แถบล่าง', 'Bottom bar'], ['only', 'คำนำราคา', 'Price lead-in'], ['price', 'ราคา', 'Price'], ['oldPrice', 'ราคาเดิม', 'Old price'], ['pageTpl', 'ป้ายเลขหน้า ({i}/{n})', 'Page badge ({i}/{n})'], ['ageBadge', 'ป้ายอายุ', 'Age badge'], ['ansBadge', 'ป้ายเฉลย', 'Answer badge']];
+function promoOf(p, b, built) {
+  if (!p.promo) { const code = built.S.lang.p; const lang = PC[code] ? code : (st.ui === 'th' ? 'th' : 'en'); p.promo = { lang, type: 'free', layout: 'burst', size: 'square', style: 'auto', showWm: true, showPrice: false, showAge: true, showAns: true, showBadges: true, showPageNo: true, F: promoDefaults(b, built, lang, 'free') }; }
+  return p.promo;
+}
+async function promoLogo() { const src = st.settings.promoLogo || ''; if (!src) return null; if (PROMO.logoSrc === src && PROMO.logo) return PROMO.logo; const im = new Image(); await new Promise(r => { im.onload = im.onerror = r; im.src = src; }); PROMO.logo = im; PROMO.logoSrc = src; return im; }
+async function promoDraw(ctxo, canvas, extra) { const { p, b, built } = ctxo; const pr = p.promo; const sm = smpOf(b, built); const o = Object.assign({}, pr, { wm: { a: sm.a, b: sm.b }, logoImg: await promoLogo() }, extra || {}); return renderPromo(b, built, o, canvas); }
+VIEWS.promo = async ({ arg }) => {
+  const id = arg || (st.projects[0] && st.projects[0].id); const head = `<div class="row wrap gap between"><h1>🎁 ${tt('กราฟิกโปรโมต (ลงเพจ/ร้านค้า)', 'Promo Graphics Studio')}</h1>${projectPicker('promo', id)}</div>`;
+  if (!st.projects.length) { $('#main').innerHTML = head + `<div class="card"><p>${tt('ยังไม่มีโปรเจกต์ — สร้างใบงานก่อน', 'No projects yet — create a worksheet pack first.')}</p><a class="btn pri" href="#/generator">${tt('สร้างใบงาน', 'Create')}</a></div>`; return; }
+  const p = projectById(id); if (!p) { $('#main').innerHTML = head; $('#pp').onchange = e => go('promo/' + e.target.value); return; }
+  $('#main').innerHTML = head + '<div class="spin"></div>'; $('#pp').onchange = e => go('promo' + (e.target.value ? '/' + e.target.value : ''));
+  const ctxo = await loadProjectBuilt(id); if (!ctxo) return; PROMO.ctx = ctxo; const pr = promoOf(p, ctxo.b, ctxo.built); const sm = smpOf(ctxo.b, ctxo.built); if (p.smp) Object.assign(sm, p.smp); p.smp = sm; saveState();
+  const L = st.ui === 'th' ? 1 : 2; const opt = (list, cur, f) => list.map(x => `<option value="${x[0]}" ${x[0] === cur ? 'selected' : ''}>${f ? f(x) : x[L]}</option>`).join('');
+  const chk = (k, th, en) => `<label class="chk"><input type="checkbox" data-pf="${k}" ${pr[k] ? 'checked' : ''}> ${tt(th, en)}</label>`;
+  $('#main').innerHTML = head + `<p class="mut">${esc(p.name)} · ${tt('ภาพหน้าปกโปรโมตพร้อมหน้าตัวอย่างลายน้ำ แก้ข้อความได้ทุกจุด — ใช้เฉพาะลวดลายต้นฉบับ ไม่มีตัวการ์ตูนลิขสิทธิ์', 'Promo images with watermarked sample pages. Every text is editable — original artwork only, no copyrighted characters.')}</p>
+  <div class="promogrid"><section class="pvcol"><div class="card pvbox"><canvas id="pmv"></canvas><div id="pmbusy" class="mut sm"></div></div>
+   <div class="row wrap gap"><button class="btn pri" data-a="pmPng" data-s="1">⬇ PNG ${tt('ภาพนี้', 'this image')}</button><button class="btn" data-a="pmPng" data-s="2">⬇ PNG 2×</button><button class="btn" data-a="pmZip">🗜 ${tt('ชุดครบทุกขนาด + หน้าตัวอย่าง (ZIP)', 'All sizes + sample pages (ZIP)')}</button><button class="btn" data-a="pmSamp" data-k="pdf">🔖 ${tt('PDF ตัวอย่าง', 'Sample PDF')}</button></div></section>
+  <section class="ctlcol"><div class="card"><h3>${tt('รูปแบบ', 'Design')}</h3>
+   <label class="lbl">${tt('ภาษา', 'Language')}</label><select data-pf="lang">${PROMO_LANGS.map(l => `<option value="${l[0]}" ${pr.lang === l[0] ? 'selected' : ''}>${l[1]}</option>`).join('')}</select>
+   <label class="lbl">${tt('ประเภทโพสต์', 'Post type')}</label><select data-pf="type">${opt(PROMO_TYPES, pr.type)}</select>
+   <label class="lbl">${tt('เลย์เอาต์', 'Layout')}</label><select data-pf="layout">${opt(PROMO_LAYOUTS, pr.layout)}</select>
+   <label class="lbl">${tt('ขนาดภาพ', 'Image size')}</label><select data-pf="size">${Object.entries(PROMO_SIZES).map(([k, v]) => `<option value="${k}" ${pr.size === k ? 'selected' : ''}>${v[0]}×${v[1]} · ${v[2]}</option>`).join('')}</select>
+   <label class="lbl">${tt('ชุดสี', 'Colour theme')}</label><select data-pf="style"><option value="auto" ${pr.style === 'auto' ? 'selected' : ''}>${tt('อัตโนมัติตามภาษา', 'Auto by language')}</option>${Object.entries(PROMO_STYLES).map(([k, v]) => `<option value="${k}" ${pr.style === k ? 'selected' : ''}>${v.n[L - 1]}</option>`).join('')}</select>
+   <div class="col" style="margin-top:8px">${chk('showWm', 'ลายน้ำ SAMPLE บนหน้าตัวอย่าง', 'Watermark on sample pages')}${chk('showPageNo', 'ป้ายเลขหน้า (หน้า 1/6)', 'Page-number badges')}${chk('showBadges', 'ป้ายอายุ / เฉลย / ขนาดกระดาษ', 'Age / answers / paper badges')}${chk('showPrice', 'ป้ายราคา (starburst)', 'Price burst')}${chk('showAge', 'แสดงป้ายอายุ', 'Show age badge')}${chk('showAns', 'แสดงป้ายเฉลย', 'Show answer badge')}</div>
+   <label class="lbl">${tt('โลโก้ร้าน (ไม่บังคับ)', 'Shop logo (optional)')}</label><div class="row wrap gap"><label class="btn sm">⬆ ${tt('อัปโหลด', 'Upload')}<input type="file" id="pmlogo" accept="image/png,image/jpeg,image/webp" hidden></label>${st.settings.promoLogo ? `<button class="btn sm bad" data-a="pmLogoRm">✕ ${tt('ลบโลโก้', 'Remove')}</button>` : ''}</div></div>
+   <div class="card"><h3>🔖 ${tt('หน้าตัวอย่าง & ลายน้ำ', 'Sample pages & watermark')}</h3><label class="lbl">${tt('จำนวนหน้าตัวอย่าง (PDF/ZIP)', 'Sample pages (PDF/ZIP)')}</label><select data-pf="smn">${[3, 4, 5].map(v => `<option value="${v}" ${+sm.n === v ? 'selected' : ''}>${v}</option>`).join('')}</select>
+   <label class="lbl">${tt('ลายน้ำ (บรรทัดใหญ่)', 'Watermark (main)')}</label><input data-pf="sma" value="${esc(sm.a)}" maxlength="30"><label class="lbl">${tt('ลายน้ำ (บรรทัดรอง)', 'Watermark (second)')}</label><input data-pf="smb" value="${esc(sm.b)}" maxlength="30"><div class="row wrap gap" style="margin-top:8px"><button class="btn sm" data-a="pmSamp" data-k="png">🖼 ${tt('ภาพตัวอย่าง (ZIP)', 'Sample images (ZIP)')}</button><a class="btn sm" href="#/generator?project=${p.id}">🧩 ${tt('แก้ใบงาน', 'Edit worksheets')}</a></div></div>
+   <div class="card"><h3>✏️ ${tt('แก้ไขข้อความ', 'Edit texts')}</h3><div class="row wrap gap"><button class="btn sm" data-a="pmReset">↺ ${tt('คืนค่าเริ่มต้นตามภาษา', 'Reset to language defaults')}</button></div><div class="pfgrid">${PF_FIELDS.map(([k, th, en]) => `<label class="lbl">${tt(th, en)}</label><input data-pf="F.${k}" value="${esc(pr.F[k] || '')}" maxlength="80">`).join('')}</div></div></section></div>`;
+  const f = $('#pmlogo'); if (f) f.onchange = async e => { const file = e.target.files[0]; if (!file) return; try { st.settings.promoLogo = await downscaleImage(file, 256); saveState(); PROMO.logoSrc = ''; route(); } catch (err) { toast(tt('อ่านรูปไม่ได้', 'Could not read the image'), 'err'); } };
+  promoPaint();
+};
+function downscaleImage(file, max) { return new Promise((res, rej) => { const url = URL.createObjectURL(file); const im = new Image(); im.onload = () => { const s = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight)); const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(im.naturalWidth * s)); cv.height = Math.max(1, Math.round(im.naturalHeight * s)); cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); URL.revokeObjectURL(url); res(cv.toDataURL('image/png')); }; im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('img')); }; im.src = url; }); }
+function promoPaint(delay) { clearTimeout(PROMO.t); PROMO.t = setTimeout(async () => { const cv = $('#pmv'); if (!cv || !PROMO.ctx) return; const seq = ++PROMO.seq; const tmp = document.createElement('canvas'); const bz = $('#pmbusy'); if (bz) bz.textContent = '…'; try { await promoDraw(PROMO.ctx, tmp, { scale: .6 }); if (seq !== PROMO.seq || !$('#pmv')) return; cv.width = tmp.width; cv.height = tmp.height; cv.getContext('2d').drawImage(tmp, 0, 0); if (bz) bz.textContent = ''; } catch (e) { console.error(e); if (bz) bz.textContent = e.message; } }, delay == null ? 220 : delay); }
+function pfSet(el) {
+  const ctxo = PROMO.ctx; if (!ctxo) return; const p = ctxo.p, pr = p.promo, b = ctxo.b, key = el.dataset.pf; const v = el.type === 'checkbox' ? el.checked : el.value; const sm = smpOf(b, ctxo.built);
+  if (key.startsWith('F.')) pr.F[key.slice(2)] = v;
+  else if (key === 'sma') sm.a = v; else if (key === 'smb') sm.b = v; else if (key === 'smn') sm.n = +v;
+  else { pr[key] = v; if (key === 'lang') { pr.F = promoDefaults(b, ctxo.built, v, pr.type); sm.b = wmDefault(v).b; } if (key === 'type') { pr.F = promoDefaults(b, ctxo.built, pr.lang, v); pr.showPrice = v === 'sale'; } }
+  p.smp = sm; saveState(); if (key === 'lang' || key === 'type') { route(); return; } promoPaint();
+}
+document.addEventListener('input', e => { const el = e.target.closest && e.target.closest('[data-pf]'); if (el && el.tagName === 'INPUT' && el.type !== 'checkbox') pfSet(el); });
+document.addEventListener('change', e => { const el = e.target.closest && e.target.closest('[data-pf]'); if (el && (el.tagName === 'SELECT' || el.type === 'checkbox')) pfSet(el); });
+ACTIONS.pmReset = () => { const c = PROMO.ctx; c.p.promo.F = promoDefaults(c.b, c.built, c.p.promo.lang, c.p.promo.type); saveState(); route(); };
+ACTIONS.pmLogoRm = () => { delete st.settings.promoLogo; PROMO.logo = null; PROMO.logoSrc = ''; saveState(); route(); };
+const promoName = (c, size) => safeName(FEST_BY_ID[c.b.fest].en + ' ' + (size || c.p.promo.size) + ' ' + c.p.promo.lang);
+ACTIONS.pmPng = async el => { const c = PROMO.ctx; const bz = $('#pmbusy'); try { if (bz) bz.innerHTML = '<div class="spin"></div>'; const cv = document.createElement('canvas'); await promoDraw(c, cv, { scale: +el.dataset.s || 1 }); if (bz) bz.textContent = ''; dlBlob(await canvasPNG(cv), promoName(c) + (+el.dataset.s === 2 ? ' 2x' : '') + '.png'); } catch (e) { toast(e.message, 'err'); } };
+ACTIONS.pmZip = async () => { const c = PROMO.ctx; const bz = $('#pmbusy'); try { const files = []; const sizes = Object.keys(PROMO_SIZES); for (let i = 0; i < sizes.length; i++) { if (bz) bz.innerHTML = `<div class="spin"></div> ${i + 1}/${sizes.length}`; const cv = document.createElement('canvas'); await promoDraw(c, cv, { size: sizes[i], scale: 1 }); files.push({ name: 'Promo ' + sizes[i] + ' ' + c.p.promo.lang + '.png', data: new Uint8Array(await (await canvasPNG(cv)).arrayBuffer()) }); }
+    const sm = smpOf(c.b, c.built); const S = Object.assign({}, c.built.S, { wm: { a: sm.a, b: sm.b } }); const list = pickSamples(c.b, c.built, clamp(+sm.n || 4, 3, 5)); for (let i = 0; i < list.length; i++) { const cv = document.createElement('canvas'); await renderPage(S, list[i], cv, 150 / 25.4); files.push({ name: 'Sample page ' + (i + 1) + '.png', data: new Uint8Array(await (await canvasPNG(cv)).arrayBuffer()) }); }
+    if (bz) bz.textContent = ''; dlBlob(buildZip(files), promoName(c, 'Pack') + '.zip'); } catch (e) { console.error(e); toast(e.message, 'err'); if (bz) bz.textContent = ''; } };
+ACTIONS.pmSamp = async el => { const c = PROMO.ctx; const bz = $('#pmbusy'); try { if (bz) bz.innerHTML = '<div class="spin"></div>'; const rec = await exportSamples(c.b, c.built, el.dataset.k, null); if (bz) bz.textContent = ''; offerDownload(rec); } catch (e) { toast(e.message, 'err'); } };
 
 /* ===== bootstrap ===== */
 document.addEventListener('click', e => {
@@ -1982,7 +2271,7 @@ async function init() {
   await Promise.race([fontsReady, sleep(3000)]);
   shell(); window.addEventListener('hashchange', route); route();
 }
-window.FWM = { FESTS, FEST_BY_ID, AGES, ACT_ORDER, ACT, newBundle, buildBundle, sequence, renderPage, renderPDF, validateBundle, makeMockup, sellingTexts, sellingText, makeS, validateData, PAPER, MOTIF_IDS, buildZip, crc32, planPages, DRAW, resolveLang, st, G, runSelfTests, genPage, MOCK_TYPES, go };
+window.FWM = { renderPromo, promoDefaults, PROMO_SIZES, pickSamples, wmDefault, PC, FESTS, FEST_BY_ID, AGES, ACT_ORDER, ACT, newBundle, buildBundle, sequence, renderPage, renderPDF, validateBundle, makeMockup, sellingTexts, sellingText, makeS, validateData, PAPER, MOTIF_IDS, buildZip, crc32, planPages, DRAW, resolveLang, st, G, runSelfTests, genPage, MOCK_TYPES, go };
 init();
 
 
